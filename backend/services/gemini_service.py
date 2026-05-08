@@ -12,6 +12,7 @@ import logging
 import os
 from typing import Optional
 
+import google.api_core.exceptions
 import google.generativeai as genai
 from pydantic import ValidationError
 
@@ -24,6 +25,17 @@ MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
 
 if GEMINI_API_KEY:
     genai.configure(api_key=GEMINI_API_KEY)
+    # Validate key at startup so a bad key surfaces immediately in logs.
+    try:
+        genai.GenerativeModel(MODEL_NAME).count_tokens("ping")
+        logger.info("Gemini API key validated successfully.")
+    except google.api_core.exceptions.InvalidArgument as e:
+        logger.error(
+            "GEMINI_API_KEY is invalid — get a fresh key at https://aistudio.google.com/apikey. "
+            f"Details: {e}"
+        )
+    except Exception as e:
+        logger.warning(f"Gemini startup probe failed (non-auth): {e}")
 else:
     logger.warning("GEMINI_API_KEY not set — using mock responses.")
 
@@ -158,6 +170,13 @@ async def chat_turn(
 
         return reply_text, itinerary
 
+    except google.api_core.exceptions.InvalidArgument as e:
+        logger.error(f"Gemini API key invalid: {e}")
+        return (
+            "The planning service is misconfigured (invalid API key). "
+            "Please contact the site owner.",
+            None,
+        )
     except Exception as e:
         logger.exception(f"Gemini call failed: {e}")
         return (
