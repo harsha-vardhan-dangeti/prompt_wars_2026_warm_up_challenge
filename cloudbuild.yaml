@@ -1,0 +1,58 @@
+# cloudbuild.yaml
+# Optional: connect this repo to Cloud Build with a push trigger to auto-deploy on every commit.
+# Setup: https://console.cloud.google.com/cloud-build/triggers
+#
+# Required substitutions to define on the trigger:
+#   _SERVICE         (default: voyage)
+#   _REGION          (default: asia-south1)
+#   _GEMINI_API_KEY  (set via Secret Manager — see below)
+#   _MAPS_API_KEY    (set via Secret Manager)
+#
+# Storing secrets:
+#   gcloud secrets create gemini-api-key --replication-policy="automatic"
+#   echo -n "YOUR_KEY" | gcloud secrets versions add gemini-api-key --data-file=-
+#   # Repeat for maps-api-key
+#   # Grant the Cloud Build service account access:
+#   gcloud secrets add-iam-policy-binding gemini-api-key \
+#     --member="serviceAccount:YOUR_PROJECT_NUMBER@cloudbuild.gserviceaccount.com" \
+#     --role="roles/secretmanager.secretAccessor"
+
+substitutions:
+  _SERVICE: voyage
+  _REGION: asia-south1
+
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build'
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${_SERVICE}:$SHORT_SHA'
+      - '.'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'push'
+    args:
+      - 'push'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${_SERVICE}:$SHORT_SHA'
+
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: 'deploy'
+    entrypoint: bash
+    args:
+      - '-c'
+      - |
+        gcloud run deploy ${_SERVICE} \
+          --image ${_REGION}-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${_SERVICE}:$SHORT_SHA \
+          --region ${_REGION} \
+          --allow-unauthenticated \
+          --memory 512Mi \
+          --cpu 1 \
+          --max-instances 3 \
+          --update-secrets=GEMINI_API_KEY=gemini-api-key:latest,MAPS_API_KEY=maps-api-key:latest
+
+images:
+  - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${_SERVICE}:$SHORT_SHA'
+
+options:
+  logging: CLOUD_LOGGING_ONLY
